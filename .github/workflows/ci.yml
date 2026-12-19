@@ -46,7 +46,8 @@ jobs:
           set -euo pipefail
           if [[ -n "$CORE_REVISION" ]]; then
             [[ "$(git -C .build/java rev-parse HEAD)" == "$CORE_REVISION" ]]
-            mvn -B -ntp -f .build/java/pom.xml -pl avatcado-jvm-core -am -Dmaven.repo.local="$RUNNER_TEMP/core-m2" clean install
+            mvn -B -ntp -N -f .build/java/pom.xml -Dmaven.repo.local="$RUNNER_TEMP/core-m2" clean install
+            mvn -B -ntp -f .build/java/avatcado-jvm-core/pom.xml -Dmaven.repo.local="$RUNNER_TEMP/core-m2" clean install
             source=(--source "$RUNNER_TEMP/core-m2")
           else
             source=(--central)
