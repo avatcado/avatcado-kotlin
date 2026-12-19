@@ -68,6 +68,29 @@ class CoreInputTest(unittest.TestCase):
             verify_core.stage(self.output)
         verify_core.verify_repository(self.output)
 
+    def test_matrix_handoff_rechecks_fresh_inputs_before_gradle(self):
+        verify_core.stage(self.output, self.repo)
+        # Gradle must never see unchecked module metadata from the download.
+        extra = (self.output / verify_core.BINARY).with_suffix(".module")
+        extra.write_bytes(b"unexpected metadata")
+        fresh = self.root / "job"
+        verify_core.stage(fresh, self.output)
+        self.assertEqual(
+            {path.relative_to(fresh).as_posix() for path in fresh.rglob("*") if path.is_file()},
+            set(verify_core.FILES),
+        )
+        with self.assertRaises(RuntimeError):
+            verify_core.stage(fresh, self.output)
+        for relative in verify_core.FILES:
+            with self.subTest(relative=relative):
+                artifact = self.output / relative
+                saved = artifact.read_bytes()
+                artifact.unlink()
+                with self.assertRaises(RuntimeError):
+                    verify_core.stage(self.root / "incomplete", self.output)
+                self.assertFalse((self.root / "incomplete").exists())
+                artifact.write_bytes(saved)
+
     def test_unexpected_gateway_artifacts_and_mutable_paths_fail(self):
         jar = self.repo / verify_core.BINARY
         extra = jar.parent / "avatcado-jvm-core-0.1.1.jar"

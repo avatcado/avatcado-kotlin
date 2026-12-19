@@ -16,7 +16,10 @@ python3 tests/consumer.py --out build/dist
 A Java 21 build of the shared core produces the reviewed binary while targeting Java 17. Start from the reviewed commit in a sibling [Java checkout](https://github.com/avatcado/avatcado-java). Use JDK 21 and Maven 3.9 for that build even when testing this client on JDK 17 or 25.
 
 ```sh
-mvn -B -ntp -f ../avatcado-java/pom.xml -pl avatcado-jvm-core -am -Dmaven.repo.local="$PWD/.build/m2" clean install
+for project in ../avatcado-java/pom.xml ../avatcado-java/avatcado-jvm-core/pom.xml; do
+  mvn -B -ntp -N -f "$project" -Dmaven.repo.local="$PWD/.build/m2" \
+    -Dmaven.artifact.threads=1 -Daether.connector.http.retryHandler.count=0 clean install || exit 1
+done
 python3 -B tests/verify_core.py --source .build/m2 --out .build/core
 ./gradlew check -I tests/local-core.gradle -PlocalCore="$PWD/.build/core"
 python3 -B tests/consumer.py --core .build/core --out build/dist
@@ -24,7 +27,9 @@ python3 -B tests/consumer.py --core .build/core --out build/dist
 
 The verifier checks the binary, its POM and the parent POM against [the public checksums](tests/core.sha256) before adding them to a new local repository. Use a fresh output directory for each run. After an approved release, use `python3 -B tests/verify_core.py --central --out .build/core` to stage those same three files from Maven Central. Update the checksums only from an independently reviewed release record. Never derive them from the download being checked.
 
-CI accepts `AVATCADO_JVM_CORE_REVISION` as a public 40-character lowercase commit ID from `avatcado/avatcado-java` before publication. Leave it unset to test Maven Central. Both paths use the same file pins. No account or credentials are required. The job checks the core in the gateway and the exact binary copied to the candidate artifacts. A missing or mismatched file blocks the build.
+CI accepts `AVATCADO_JVM_CORE_REVISION` as a public 40-character lowercase commit ID from `avatcado/avatcado-java` before publication. Leave it unset to test Maven Central. Both paths use the same file pins. No account or credentials are required.
+
+The `Verify JVM core` job prepares the three reviewed files once per run attempt. Each Kotlin job downloads that attempt's artifact and checks all three files again before starting Gradle. The gateway and packaged core JAR are verified separately. If a download is missing or a checksum differs, the build stops. After a [Maven Central rate limit](https://central.sonatype.org/faq/429-error/), wait for the block to clear before starting a fresh run. Rerun all jobs together so every JDK uses a newly verified core.
 
 ## Review a change
 
