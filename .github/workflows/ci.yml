@@ -14,6 +14,8 @@ jobs:
     name: Verify JVM core
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      inputs: ${{ steps.inputs.outputs.digest }}
     env:
       CORE_REVISION: ${{ vars.AVATCADO_JVM_CORE_REVISION }}
     steps:
@@ -30,20 +32,30 @@ jobs:
           ref: ${{ env.CORE_REVISION }}
           path: .build/java
           persist-credentials: false
-      - name: Use the release JDK for the core build
-        if: env.CORE_REVISION != ''
+      - name: Use the release JDK for the core and dependency checks
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: "21"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.CORE_REVISION != ''
+        id: bootstrap
+        with:
+          path: ${{ runner.temp }}/bootstrap/maven-inputs.zip
+          key: kotlin-core-v1-${{ hashFiles('tests/maven-inputs.sha256') }}
+      - name: Check pinned Maven inputs before invoking Maven
+        if: env.CORE_REVISION != ''
+        env:
+          HIT: ${{ steps.bootstrap.outputs.cache-hit }}
+        run: python3 -B tests/maven_inputs.py "$RUNNER_TEMP/bootstrap/maven-inputs.zip" "$RUNNER_TEMP/core-m2" "$HIT"
       - name: Verify the core before use
         shell: bash
         run: |
           set -euo pipefail
           if [[ -n "$CORE_REVISION" ]]; then
             [[ "$(git -C .build/java rev-parse HEAD)" == "$CORE_REVISION" ]]
-            # Resolve only the parent and core, one download at a time.
-            options=(-B -ntp -N -Dmaven.artifact.threads=1 -Daether.connector.http.retryHandler.count=0 -Dmaven.repo.local="$RUNNER_TEMP/core-m2")
+            # Every plugin and build dependency has already been checked.
+            options=(-o -B -ntp -N -Dmaven.artifact.threads=1 -Daether.connector.http.retryHandler.count=0 -Dmaven.repo.local="$RUNNER_TEMP/core-m2")
             mvn "${options[@]}" -f .build/java/pom.xml clean install
             mvn "${options[@]}" -f .build/java/avatcado-jvm-core/pom.xml clean install
             source=(--source "$RUNNER_TEMP/core-m2")
@@ -51,12 +63,42 @@ jobs:
             source=(--central)
           fi
           python3 -B tests/verify_core.py "${source[@]}" --out "$RUNNER_TEMP/verified-core"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          cache-disabled: true
+      - name: Resolve and test the complete dependency set once
+        id: inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-seed"
+          python3 -B tests/consumer.py --core "$RUNNER_TEMP/verified-core"
+          ./gradlew --stop
+          python3 -B tests/verify_core.py --repository "$RUNNER_TEMP/verified-core"
+          digest=$(python3 -B tests/ci_inputs.py prepare "$GRADLE_USER_HOME/caches/modules-2" "$RUNNER_TEMP/inputs.zip")
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verified-kotlin-inputs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/inputs.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: verified-jvm-core-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/verified-core/
           if-no-files-found: error
           retention-days: 1
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: >-
+          env.CORE_REVISION != '' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' && github.ref_protected &&
+          steps.bootstrap.outputs.cache-hit == ''
+        with:
+          path: ${{ runner.temp }}/bootstrap/maven-inputs.zip
+          key: kotlin-core-v1-${{ hashFiles('tests/maven-inputs.sha256') }}
 
   verify:
     needs: core
@@ -86,10 +128,25 @@ jobs:
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
         with:
           cache-disabled: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: verified-kotlin-inputs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/input-download
+          digest-mismatch: error
+      - name: Verify the dependency snapshot before use
+        env:
+          EXPECTED: ${{ needs.core.outputs.inputs }}
+        run: python3 -B tests/ci_inputs.py restore "$RUNNER_TEMP/input-download/inputs.zip" "$RUNNER_TEMP/inputs" "$EXPECTED"
       - name: Check release gates
-        run: python3 -B tests/test_gates.py
-      - name: Test the JVM client and install the Maven candidate
-        run: python3 -B tests/consumer.py --core "$RUNNER_TEMP/verified-core" --out "$RUNNER_TEMP/dist"
+        run: |
+          python3 -B tests/test_gates.py
+          python3 -B tests/test_inputs.py
+          python3 -B tests/test_maven_inputs.py
+      - name: Test the JVM client and install the Maven candidate offline
+        env:
+          GRADLE_RO_DEP_CACHE: ${{ runner.temp }}/inputs
+          GRADLE_USER_HOME: ${{ runner.temp }}/gradle-consumer
+        run: python3 -B tests/consumer.py --offline --core "$RUNNER_TEMP/verified-core" --out "$RUNNER_TEMP/dist"
       - name: Identify the verified distribution
         if: matrix.java == '21'
         id: package
