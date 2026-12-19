@@ -12,7 +12,7 @@ Validate VAT, Australian GST and EORI numbers, look up VAT rates, queue checks a
 
 ## Install
 
-**0.1.0 is a release candidate.** Publication to the Avatcado Maven repository is pending. To try the candidate now, follow the [local build instructions](CONTRIBUTING.md#check-a-local-core). Once published, add the following to a server-side Kotlin/JVM build. If the project manages repositories centrally, put the repository block in `dependencyResolutionManagement` in `settings.gradle.kts`.
+This guide covers 0.1.0. Add the following to your server-side Kotlin/JVM build. If the project manages repositories centrally, put the repository block in `dependencyResolutionManagement` in `settings.gradle.kts`.
 
 ```kotlin-dsl
 repositories {
@@ -47,7 +47,7 @@ The example uses a deterministic response and a synthetic key. The checkout app 
 
 ## Make your first test request
 
-[Create a free account](https://www.avatcado.com/sign-up), create an `avat_test_` key and set `AVATCADO_TEST_KEY` on the server. With the released package installed, run the example from this checkout.
+[Create a free account](https://www.avatcado.com/sign-up), create an `avat_test_` key and set `AVATCADO_TEST_KEY` on the server. With the package installed, run the example from this checkout.
 
 ```sh
 ./gradlew -p examples/checkout run --args=--test
@@ -142,6 +142,6 @@ Use `MockTransport` for FIFO responses and call `assertSatisfied()` to detect mi
 
 ## Develop
 
-See [Contributing](CONTRIBUTING.md) to run tests, check the ABI, compile the README and install a locally packaged candidate into a clean application. Report vulnerabilities through [private disclosure](SECURITY.md).
+See [Contributing](CONTRIBUTING.md) to run tests, check the ABI, compile the README and install a local build into a clean application. Report vulnerabilities through [private disclosure](SECURITY.md).
 
 Maintained by Remco de Jongh. [MIT license](LICENSE).

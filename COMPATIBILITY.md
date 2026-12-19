@@ -2,7 +2,7 @@
 
 | SDK | JVM target | Compiler | Coroutines | JVM core | Gradle wrapper |
 | --- | --- | --- | --- | --- | --- |
-| 0.1.0 candidate | 17 | Kotlin 2.4.21 | 1.11.0 | 0.1.0 | 9.3.1 |
+| `0.1.0` | 17 | Kotlin 2.4.21 | 1.11.0 | 0.1.0 | 9.3.1 |
 
 The public CI matrix targets JDK 17, 21 and 25. The package is for server-side Kotlin/JVM. Android, Kotlin/Native and Kotlin/JS are outside this compatibility matrix. The compiler must understand the published Kotlin metadata. The Java SDK and Spring are independent packages. After publication, Gradle resolves `com.avatcado:avatcado-jvm-core` transitively from the [Avatcado Maven repository](https://www.avatcado.com/maven). Keep the repository exclusive to the `com.avatcado` group. Kotlin, coroutines and Jackson remain on Maven Central.
 
