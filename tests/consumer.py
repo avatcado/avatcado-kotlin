@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -130,6 +131,32 @@ def run():
         check(args, source)
 
 
+def build_sdk(command, env):
+    """Retry a missing Kotlin plugin once in CI, before running any Gradle task."""
+    for attempt in range(2):
+        result = subprocess.run(
+            command, cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        print(result.stdout, end="", flush=True)
+        if result.returncode == 0:
+            return
+        retry = (
+            attempt == 0
+            and result.returncode == 1
+            and env.get("CI") == "true"
+            and "--offline" not in command
+            and "> Task " not in result.stdout
+            and "Plugin [id: 'org.jetbrains.kotlin.jvm', version:" in result.stdout
+            and "could not resolve plugin artifact 'org.jetbrains.kotlin.jvm:"
+                "org.jetbrains.kotlin.jvm.gradle.plugin:" in result.stdout
+        )
+        if not retry:
+            result.check_returncode()
+        print("Kotlin plugin resolution failed before any tasks. Retrying once in 30 seconds.")
+        time.sleep(30)
+
+
 def check(args, source):
     gradle = [
         os.environ.get("GRADLE_EXECUTABLE", str(ROOT / "gradlew")),
@@ -145,12 +172,7 @@ def check(args, source):
     if args.offline:
         gradle.append("--offline")
     env = {k: v for k, v in os.environ.items() if not k.startswith("AVATCADO_")}
-    subprocess.run(
-        [*gradle, "clean", "check", "publishSdkPublicationToVerificationRepository"],
-        cwd=ROOT,
-        env=env,
-        check=True,
-    )
+    build_sdk([*gradle, "clean", "check", "publishSdkPublicationToVerificationRepository"], env)
     verify_core.verify_gateway(ROOT / "build/gateway/lib")
     verify_reports(ROOT / "build/test-results/test")
     verify_abi(

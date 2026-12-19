@@ -1,6 +1,7 @@
 """Negative checks for a locally staged candidate. No registrations or credentials required."""
 
 import hashlib
+import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -9,7 +10,49 @@ from pathlib import Path
 from unittest.mock import patch
 
 import verify_core
-from consumer import verify_abi, verify_artifacts, verify_reports
+from consumer import build_sdk, verify_abi, verify_artifacts, verify_reports
+
+
+class GradleResolutionTest(unittest.TestCase):
+    def result(self, code, output):
+        return subprocess.CompletedProcess(["gradlew"], code, stdout=output)
+
+    def setUp(self):
+        self.command = ["gradlew", "clean", "check", "publishSdkPublicationToVerificationRepository"]
+        self.missing = (
+            "Plugin [id: 'org.jetbrains.kotlin.jvm', version: '2.4.21'] was not found in any of the following sources:\n"
+            "- Plugin Repositories (could not resolve plugin artifact "
+            "'org.jetbrains.kotlin.jvm:org.jetbrains.kotlin.jvm.gradle.plugin:2.4.21')\n"
+        )
+
+    def test_one_delayed_retry_before_any_task_runs(self):
+        with patch("consumer.subprocess.run", side_effect=[self.result(1, self.missing), self.result(0, "OK")]) as run, \
+             patch("consumer.time.sleep") as sleep, patch("builtins.print"):
+            build_sdk(self.command, {"CI": "true"})
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args_list[0], run.call_args_list[1])
+            sleep.assert_called_once_with(30)
+
+    def test_resolution_failure_cannot_turn_into_success(self):
+        with patch("consumer.subprocess.run", return_value=self.result(1, self.missing)) as run, \
+             patch("consumer.time.sleep"), patch("builtins.print"):
+            with self.assertRaises(subprocess.CalledProcessError):
+                build_sdk(self.command, {"CI": "true"})
+            self.assertEqual(run.call_count, 2)
+
+    def test_no_retry_after_gradle_starts_or_on_other_failures(self):
+        for command, output, env in (
+            (self.command, "> Task :test FAILED\n" + self.missing, {"CI": "true"}),
+            (self.command, "Kotlin compilation failed", {"CI": "true"}),
+            (self.command, self.missing.replace("kotlin.jvm", "other"), {"CI": "true"}),
+            (self.command, self.missing, {}),
+            ([*self.command, "--offline"], self.missing, {"CI": "true"}),
+        ):
+            with self.subTest(output=output), patch("builtins.print"), \
+                 patch("consumer.subprocess.run", return_value=self.result(1, output)) as run:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    build_sdk(command, env)
+                run.assert_called_once()
 
 
 class CoreInputTest(unittest.TestCase):
