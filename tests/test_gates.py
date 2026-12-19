@@ -14,6 +14,12 @@ from consumer import build_sdk, verify_abi, verify_artifacts, verify_reports
 
 
 class GradleResolutionTest(unittest.TestCase):
+    def test_dependabot_includes_the_public_registry_without_credentials(self):
+        config = (Path(__file__).resolve().parents[1] / ".github/dependabot.yml").read_text()
+        self.assertIn("type: maven-repository\n    url: https://www.avatcado.com/maven", config)
+        self.assertIn("package-ecosystem: gradle\n    registries: [avatcado-maven]", config)
+        self.assertNotRegex(config, r"(password|token|username|ignore|replaces-base):")
+
     def result(self, code, output):
         return subprocess.CompletedProcess(["gradlew"], code, stdout=output)
 
