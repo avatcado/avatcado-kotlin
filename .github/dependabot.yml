@@ -1,0 +1,17 @@
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directories:
+      - /
+      - /examples/checkout
+    schedule:
+      interval: weekly
+    groups:
+      kotlin:
+        patterns:
+          - "org.jetbrains.kotlin*"
+          - "org.jetbrains.dokka*"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

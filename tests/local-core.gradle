@@ -1,0 +1,18 @@
+// Opt in from a test command while a new core version is awaiting publication.
+allprojects {
+    def localCore = providers.gradleProperty("localCore").get()
+    repositories {
+        exclusiveContent {
+            forRepository {
+                maven {
+                    url = uri(localCore)
+                    if (url.scheme != 'file') throw new GradleException('Expected a local Maven repository')
+                }
+            }
+            filter {
+                includeModule("com.avatcado", "avatcado-jvm-core")
+                includeModule("com.avatcado", "avatcado-parent")
+            }
+        }
+    }
+}

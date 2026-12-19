@@ -1,0 +1,15 @@
+.build/
+.gradle/
+.kotlin/
+.idea/
+*.iml
+build/
+out/
+.DS_Store
+.env
+.env.*
+*.key
+*.pem
+local.properties
+__pycache__/
+.ruff_cache/

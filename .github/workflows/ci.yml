@@ -1,0 +1,115 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: Verify JVM core
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CORE_REVISION: ${{ vars.AVATCADO_JVM_CORE_REVISION }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Validate optional public core revision
+        if: env.CORE_REVISION != ''
+        run: '[[ "$CORE_REVISION" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: env.CORE_REVISION != ''
+        with:
+          repository: avatcado/avatcado-java
+          ref: ${{ env.CORE_REVISION }}
+          path: .build/java
+          persist-credentials: false
+      - name: Use the release JDK for the core build
+        if: env.CORE_REVISION != ''
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Verify the core before use
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$CORE_REVISION" ]]; then
+            [[ "$(git -C .build/java rev-parse HEAD)" == "$CORE_REVISION" ]]
+            # Resolve only the parent and core, one download at a time.
+            options=(-B -ntp -N -Dmaven.artifact.threads=1 -Daether.connector.http.retryHandler.count=0 -Dmaven.repo.local="$RUNNER_TEMP/core-m2")
+            mvn "${options[@]}" -f .build/java/pom.xml clean install
+            mvn "${options[@]}" -f .build/java/avatcado-jvm-core/pom.xml clean install
+            source=(--source "$RUNNER_TEMP/core-m2")
+          else
+            source=(--central)
+          fi
+          python3 -B tests/verify_core.py "${source[@]}" --out "$RUNNER_TEMP/verified-core"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verified-jvm-core-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verified-core/
+          if-no-files-found: error
+          retention-days: 1
+
+  verify:
+    needs: core
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        java: ["17", "21", "25"]
+    name: Kotlin on JDK ${{ matrix.java }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: verified-jvm-core-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/core-download
+          digest-mismatch: error
+      - name: Recheck the core JAR and both POMs before Gradle
+        run: python3 -B tests/verify_core.py --source "$RUNNER_TEMP/core-download" --out "$RUNNER_TEMP/verified-core"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          cache-disabled: true
+      - name: Check release gates
+        run: python3 -B tests/test_gates.py
+      - name: Test the JVM client and install the Maven candidate
+        run: python3 -B tests/consumer.py --core "$RUNNER_TEMP/verified-core" --out "$RUNNER_TEMP/dist"
+      - name: Identify the verified distribution
+        if: matrix.java == '21'
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=("$RUNNER_TEMP"/dist/*.zip)
+          [[ ${#files[@]} == 1 && -f "${files[0]}" && ! -L "${files[0]}" ]]
+          file="${files[0]}"
+          name=$(basename "$file")
+          [[ "$name" =~ ^avatcado-kotlin-[0-9]+\.[0-9]+\.[0-9]+\.zip$ ]]
+          cp build/gateway/lib/avatcado-jvm-core-*.jar "$RUNNER_TEMP/dist/core.jar"
+          python3 -B tests/verify_core.py --binary "$RUNNER_TEMP/dist/core.jar"
+          cp build/libs/avatcado-kotlin-*-gateway.jar "$RUNNER_TEMP/dist/runner.jar"
+          echo "file=$name" >> "$GITHUB_OUTPUT"
+          echo "digest=$(sha256sum "$file" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: matrix.java == '21'
+        with:
+          name: candidate-${{ github.sha }}-${{ steps.package.outputs.digest }}-${{ steps.package.outputs.file }}
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          retention-days: 7
