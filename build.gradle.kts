@@ -11,7 +11,15 @@ group = "com.avatcado"
 
 version = "0.1.0"
 
-repositories { mavenCentral() }
+repositories {
+    if (!providers.gradleProperty("localCore").isPresent) {
+        exclusiveContent {
+            forRepository { maven { url = uri("https://www.avatcado.com/maven") } }
+            filter { includeGroup("com.avatcado") }
+        }
+    }
+    mavenCentral()
+}
 
 val ktfmt by configurations.creating
 

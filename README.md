@@ -10,12 +10,20 @@ Validate VAT, Australian GST and EORI numbers, look up VAT rates, queue checks a
 
 ## Install
 
-**0.1.0 is a release candidate.** Maven Central publication is pending. To try the candidate now, follow the [local build instructions](CONTRIBUTING.md#check-a-local-core). Once published, add one dependency to a server-side Kotlin/JVM project.
+**0.1.0 is a release candidate.** Publication to the Avatcado Maven repository is pending. To try the candidate now, follow the [local build instructions](CONTRIBUTING.md#check-a-local-core). Once published, add the following to a server-side Kotlin/JVM build. If the project manages repositories centrally, put the repository block in `dependencyResolutionManagement` in `settings.gradle.kts`.
 
 ```kotlin-dsl
-repositories { mavenCentral() }
+repositories {
+    exclusiveContent {
+        forRepository { maven { url = uri("https://www.avatcado.com/maven") } }
+        filter { includeGroup("com.avatcado") }
+    }
+    mavenCentral()
+}
 dependencies { implementation("com.avatcado:avatcado-kotlin:0.1.0") }
 ```
+
+Gradle fetches only the `com.avatcado` group from Avatcado. The JVM core arrives transitively. The build needs no account or repository credentials.
 
 ## Try it offline
 

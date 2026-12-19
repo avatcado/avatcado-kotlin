@@ -29,19 +29,48 @@ def pins():
     return result
 
 
-def download(relative):
-    # Only the three fixed coordinates are requested. Never follow redirects.
-    if relative not in FILES:
-        raise RuntimeError("Unrecognized JVM core artifact")
-    client = http.client.HTTPSConnection("repo.maven.apache.org", timeout=30)
+def _request(host, path, status):
+    # Direct TLS connections carry no credentials or user-provided headers.
+    client = http.client.HTTPSConnection(host, timeout=30)
     try:
-        client.request("GET", "/maven2/" + relative)
+        client.request("GET", path)
         response = client.getresponse()
-        if response.status != 200:
-            raise RuntimeError("Approved core unavailable on Maven Central")
-        return response.read(LIMIT + 1)
+        if response.status != status:
+            raise RuntimeError("Unexpected response from the JVM core repository")
+        if status != 200:
+            return response.getheader("Location")
+        length = response.getheader("Content-Length")
+        if length is not None and (not re.fullmatch(r"[0-9]{1,8}", length) or int(length) > LIMIT):
+            raise RuntimeError("Invalid core file length")
+        data = response.read(LIMIT + 1)
+        if not data or len(data) > LIMIT or (length is not None and len(data) != int(length)):
+            raise RuntimeError("Invalid core file length")
+        return data
+    except (OSError, ValueError, http.client.HTTPException):
+        # A redirect can include a temporary signed query. Never print it.
+        raise RuntimeError("JVM core download failed") from None
     finally:
         client.close()
+
+
+def download(relative):
+    if relative not in FILES:
+        raise RuntimeError("Unrecognized JVM core artifact")
+    asset = "/avatcado/avatcado-java/releases/download/v0.1.0/" + Path(relative).name
+    first = _request("www.avatcado.com", "/maven/" + relative, 307)
+    if first != "https://github.com" + asset:
+        raise RuntimeError("Unexpected JVM core release URL")
+    second = _request("github.com", asset, 302)
+    # Accept only this repository's release asset on GitHub's dedicated host.
+    match = re.fullmatch(
+        r"https://release-assets\.githubusercontent\.com"
+        r"(/github-production-release-asset/1503244227/"
+        r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\?[A-Za-z0-9+.%_=;&~:/,-]{1,8192})",
+        second or "",
+    )
+    if not match:
+        raise RuntimeError("Unexpected JVM core asset URL")
+    return _request("release-assets.githubusercontent.com", match.group(1), 200)
 
 
 def local(file):
@@ -95,12 +124,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--source", type=Path, help="Local Maven repository to stage")
-    mode.add_argument("--central", action="store_true", help="Stage from Maven Central")
+    mode.add_argument("--avatcado", "--central", action="store_true", help="Stage from the Avatcado Maven repository")
     mode.add_argument("--repository", type=Path, help="Verify an existing repository")
     mode.add_argument("--binary", type=Path, help="Verify the copied gateway binary")
     parser.add_argument("--out", type=Path, help="New directory for staging")
     args = parser.parse_args()
-    if args.central or args.source is not None:
+    if args.avatcado or args.source is not None:
         if args.out is None:
             parser.error("Staging requires --out")
         stage(args.out, args.source)

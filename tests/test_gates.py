@@ -13,6 +13,16 @@ from consumer import verify_abi, verify_artifacts, verify_reports
 
 
 class CoreInputTest(unittest.TestCase):
+    def test_application_and_library_restrict_the_avatcado_repository(self):
+        project = Path(__file__).resolve().parents[1]
+        for file in ("README.md", "examples/checkout/build.gradle.kts", "build.gradle.kts"):
+            with self.subTest(file=file):
+                text = (project / file).read_text()
+                self.assertIn("exclusiveContent {", text)
+                self.assertIn('uri("https://www.avatcado.com/maven")', text)
+                self.assertIn('includeGroup("com.avatcado")', text)
+                self.assertIn("mavenCentral", text)
+
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
@@ -29,6 +39,77 @@ class CoreInputTest(unittest.TestCase):
         approved = patch.object(verify_core, "pins", return_value=catalog)
         approved.start()
         self.addCleanup(approved.stop)
+
+    def _download(self, replies, relative=verify_core.BINARY):
+        from unittest.mock import Mock
+
+        clients = []
+        for status, location, data in replies:
+            response = Mock(status=status)
+            response.getheader.side_effect = lambda name, default=None, url=location: (
+                url if name.lower() == "location" else default
+            )
+            response.read.return_value = data
+            client = Mock()
+            client.getresponse.return_value = response
+            clients.append(client)
+        with patch.object(verify_core.http.client, "HTTPSConnection", side_effect=clients) as connect:
+            try:
+                result = verify_core.download(relative)
+            finally:
+                for client in clients[:connect.call_count]:
+                    client.close.assert_called_once_with()
+            return result, [call.args[0] for call in connect.call_args_list], clients
+
+    def test_release_download_uses_only_the_pinned_route_without_credentials(self):
+        for relative in verify_core.FILES:
+            with self.subTest(relative=relative):
+                github = "https://github.com/avatcado/avatcado-java/releases/download/v0.1.0/" + Path(relative).name
+                cdn = "https://release-assets.githubusercontent.com"
+                path = "/github-production-release-asset/1503244227/039761c3-527c-4746-93a4-4a12dac8a6ac?sig=test%2Bfixture"
+                body = (self.repo / relative).read_bytes()
+                result, hosts, clients = self._download([
+                    (307, github, b""),
+                    (302, cdn + path, b""),
+                    (200, None, body),
+                ], relative)
+                self.assertEqual(result, body)
+                self.assertEqual(hosts, ["www.avatcado.com", "github.com", "release-assets.githubusercontent.com"])
+                clients[0].request.assert_called_once_with("GET", "/maven/" + relative)
+                clients[1].request.assert_called_once_with("GET", github.removeprefix("https://github.com"))
+                clients[2].request.assert_called_once_with("GET", path)
+
+    def test_release_download_rejects_ambiguous_destinations_and_oversized_content(self):
+        github = "https://github.com/avatcado/avatcado-java/releases/download/v0.1.0/avatcado-jvm-core-0.1.0.jar"
+        cdn = ("https://release-assets.githubusercontent.com/github-production-release-asset/"
+               "1503244227/039761c3-527c-4746-93a4-4a12dac8a6ac?sig=private-query")
+        first = (307, github, b"")
+        second = (302, cdn, b"")
+        for location in [
+            None, github + "#bad", github + "?query", github.replace("/v0.1.0/", "/latest/"),
+            github.replace("https:", "http:"), github.replace("/avatcado/", "/another/"),
+        ]:
+            with self.subTest(location=location):
+                with self.assertRaises(RuntimeError):
+                    self._download([(307, location, b"")])
+        for location in [
+            None, github, cdn + "#bad", cdn.replace("https:", "http:"),
+            cdn.replace(".com/", ".com.example/"), cdn.replace(".com/", ".com:443/"),
+            cdn.replace("https://", "https://user@"), cdn.replace("1503244227", "99"),
+            cdn.replace("039761c3-", "../"), cdn + "\r\nLocation: forged",
+        ]:
+            with self.subTest(second_hop=True):
+                with self.assertRaises(RuntimeError) as rejected:
+                    self._download([first, (302, location, b"")])
+                self.assertNotIn("private-query", str(rejected.exception))
+        for replies in [
+            [(200, None, b"unreviewed")], [(429, None, b"")],
+            [first, second, second], [first, second, (200, None, bytes(verify_core.LIMIT + 1))],
+        ]:
+            with self.assertRaises(RuntimeError):
+                self._download(replies)
+        with self.assertRaises(RuntimeError):
+            self._download([], "../different.jar")
 
     def test_digest_required_before_staging_or_using_a_gateway(self):
         verify_core.stage(self.output, self.repo)

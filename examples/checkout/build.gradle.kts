@@ -3,7 +3,15 @@ plugins {
     application
 }
 
-repositories { mavenCentral() }
+repositories {
+    if (!providers.gradleProperty("localCore").isPresent) {
+        exclusiveContent {
+            forRepository { maven { url = uri("https://www.avatcado.com/maven") } }
+            filter { includeGroup("com.avatcado") }
+        }
+    }
+    mavenCentral()
+}
 
 dependencies { implementation("com.avatcado:avatcado-kotlin:0.1.0") }
 
