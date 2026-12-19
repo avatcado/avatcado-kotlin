@@ -14,7 +14,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
+      # Avoid three simultaneous cold resolutions of the shared JVM dependencies.
       fail-fast: false
+      max-parallel: 1
       matrix:
         java: ["17", "21", "25"]
     name: Kotlin on JDK ${{ matrix.java }}
