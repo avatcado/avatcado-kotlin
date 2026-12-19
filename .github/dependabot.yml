@@ -1,6 +1,11 @@
 version: 2
+registries:
+  avatcado-maven:
+    type: maven-repository
+    url: https://www.avatcado.com/maven
 updates:
   - package-ecosystem: gradle
+    registries: [avatcado-maven]
     directories:
       - /
       - /examples/checkout
