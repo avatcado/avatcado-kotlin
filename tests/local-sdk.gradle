@@ -1,0 +1,15 @@
+// The verification consumer has access to the staged SDK only through its Maven publication.
+allprojects {
+    def localSdk = providers.gradleProperty("localSdk").get()
+    repositories {
+        exclusiveContent {
+            forRepository {
+                maven {
+                    url = uri(localSdk)
+                    if (url.scheme != 'file') throw new GradleException('Expected a local Maven repository')
+                }
+            }
+            filter { includeModule("com.avatcado", "avatcado-kotlin") }
+        }
+    }
+}

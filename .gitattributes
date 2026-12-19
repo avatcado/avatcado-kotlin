@@ -1,0 +1,4 @@
+gradlew text eol=lf
+gradlew.bat text eol=crlf
+gradle/wrapper/*.jar binary
+api/*.api whitespace=-blank-at-eof

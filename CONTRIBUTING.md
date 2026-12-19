@@ -1,0 +1,39 @@
+# Contributing
+
+Use a JDK 17 or newer and Python 3.10 or newer. The Gradle wrapper pins a distribution checksum. Start with a failing test and run the complete verification. Before the first core release, follow [the local core setup](#check-a-local-core). The tests use synthetic responses and a loopback server. They require no account or API key.
+
+```sh
+./gradlew format
+./gradlew check
+python3 -B tests/test_gates.py
+python3 tests/consumer.py --out build/dist
+```
+
+`check` runs formatting, binary API validation and the JVM tests. `consumer.py` performs a clean build, stages only in `build/repository`, verifies test reports and Maven artifacts, then compiles and runs the checkout and README in a temporary project. `--out` produces a candidate ZIP after the checks pass. Use `--offline --core .build/core` when all dependencies are cached. Never point tests at production.
+
+## Check a local core
+
+A Java 21 build of the shared core produces the reviewed binary while targeting Java 17. Start from the reviewed commit in a sibling [Java checkout](https://github.com/avatcado/avatcado-java). Use JDK 21 and Maven 3.9 for that build even when testing this client on JDK 17 or 25.
+
+```sh
+mvn -B -ntp -f ../avatcado-java/pom.xml -pl avatcado-jvm-core -am -Dmaven.repo.local="$PWD/.build/m2" clean install
+python3 -B tests/verify_core.py --source .build/m2 --out .build/core
+./gradlew check -I tests/local-core.gradle -PlocalCore="$PWD/.build/core"
+python3 -B tests/consumer.py --core .build/core --out build/dist
+```
+
+The verifier checks the binary, its POM and the parent POM against [the public checksums](tests/core.sha256) before adding them to a new local repository. Use a fresh output directory for each run. After an approved release, use `python3 -B tests/verify_core.py --central --out .build/core` to stage those same three files from Maven Central. Update the checksums only from an independently reviewed release record. Never derive them from the download being checked.
+
+CI accepts `AVATCADO_JVM_CORE_REVISION` as a public 40-character lowercase commit ID from `avatcado/avatcado-java` before publication. Leave it unset to test Maven Central. Both paths use the same file pins. No account or credentials are required. The job checks the core in the gateway and the exact binary copied to the candidate artifacts. A missing or mismatched file blocks the build.
+
+## Review a change
+
+* Keep the SDK and its public signatures independent of Java client models and builders. Add a regression test for behavior changes.
+* The versioned contract contains synthetic values only. Update it from the reviewed export and keep all scenario and callback assertions active.
+* Check changes in `api/avatcado-kotlin.api`. Run `./gradlew updateKotlinAbi` only after reviewing the compatibility implications. Preserve named parameters and overload behavior.
+* Update `gradle.lockfile` with `./gradlew check --write-locks` when dependencies change. Verify all JVM clients against changes to the common core.
+* Add executable examples and a changelog entry. Avoid credentials and customer records in commits, fixtures and issue descriptions.
+
+## Release review
+
+The read-only workflow assembles an unsigned candidate. The integration runner is a separate test jar and accepts only an explicit loopback gateway. A trusted release process must verify the exact candidate digest and revision against protected staging, compare the last released API and confirm the registry namespace and signing setup. A failed or missing check blocks release. Publish only reviewed, signed artifacts. Install the released version from Maven Central in a fresh consumer and repeat staging verification before promoting it. Use a new version to recover from a defective release.
